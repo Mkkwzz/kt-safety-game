@@ -81,7 +81,7 @@
 
 // Путь к файлу логотипа. Пустая строка = заглушка (круг с «ҚТ»).
 // Чтобы заменить логотип, поменяйте одну строку, например: const LOGO_SRC = "logo.png";
-const LOGO_SRC = "";
+const LOGO_SRC = "logo.svg";
 
 const POINTS_PER_ANSWER = 10;
 
@@ -305,7 +305,13 @@ function drawLogo(cx, y) {
   ctx.globalAlpha = logoAlpha;
   const cy = y - r - 4 * S - (1 - logoAlpha) * 10;
   if (logoImg && logoImg.complete && logoImg.naturalWidth) {
-    ctx.drawImage(logoImg, cx - r, cy - r, r * 2, r * 2);
+    // Фирменный знак (белый) на синем круге, пропорции сохраняются
+    ctx.fillStyle = "#0095DA";
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+    ctx.lineWidth = 3 * S; ctx.strokeStyle = "#fff"; ctx.stroke();
+    const k = r * 1.7 / logoImg.naturalWidth;
+    const lw = logoImg.naturalWidth * k, lh = logoImg.naturalHeight * k;
+    ctx.drawImage(logoImg, cx - lw / 2, cy - lh / 2, lw, lh);
   } else {
     ctx.fillStyle = "#0b5ea8";
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
