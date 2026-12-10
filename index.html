@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Қазақтелеком — Қауіпсіз көтерілу</title>
+<style>
+  /* ===== Общие стили и адаптивная вёрстка ===== */
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b3d6b;
+    font-family: "Segoe UI", Roboto, Arial, sans-serif; color: #12263a; }
+  #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; width: 100%; }
+
+  /* Верхняя панель: очки и шкала прогресса */
+  #hud { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; background: #0b5ea8; color: #fff; flex: 0 0 auto; }
+  #score { font-weight: 800; font-size: clamp(18px, 4.5vw, 26px); white-space: nowrap; }
+  #progress { display: flex; gap: 6px; flex: 1; max-width: 280px; }
+  .seg { flex: 1; height: 14px; border-radius: 7px; background: rgba(255,255,255,.28);
+    transition: background .4s, transform .4s; }
+  .seg.done { background: #ffd23f; transform: scaleY(1.2); }
+
+  /* Сцена (canvas) */
+  #scene { flex: 1 1 auto; min-height: 150px; position: relative; }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* Блок вопроса и кнопок */
+  #panel { flex: 0 0 auto; background: #fff; border-radius: 22px 22px 0 0; padding: 16px 16px 20px;
+    box-shadow: 0 -4px 18px rgba(0,0,0,.25); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  #panel > * { width: 100%; max-width: 640px; }
+  .step-label { font-size: 13px; font-weight: 700; color: #0b5ea8; text-transform: uppercase; letter-spacing: .5px; }
+  .question { font-size: clamp(18px, 4.8vw, 24px); font-weight: 800; line-height: 1.25; margin: 0; }
+  .answers { display: flex; flex-direction: column; gap: 10px; }
+  button { font: inherit; cursor: pointer; border: 0; }
+  .ans { min-height: 56px; padding: 12px 16px; border-radius: 14px; background: #eaf3fb; color: #12263a;
+    border: 2px solid #b9d6ee; font-size: clamp(16px, 4.2vw, 19px); font-weight: 600; text-align: left; line-height: 1.25;
+    transition: transform .12s, background .2s, border-color .2s; }
+  .ans:hover { background: #dcebf8; }
+  .ans:active { transform: scale(.98); }
+  .ans:disabled { cursor: default; opacity: .75; }
+  .ans.ok { background: #d6f5dc; border-color: #2eae4f; opacity: 1; }
+  .ans.bad { background: #fde0e0; border-color: #e24a4a; opacity: 1; }
+  .btn-main { min-height: 56px; border-radius: 14px; background: #0b5ea8; color: #fff; font-size: 20px; font-weight: 800; padding: 12px 20px; }
+  .btn-main:active { transform: scale(.98); }
+
+  /* Обратная связь «Дұрыс!» */
+  .feedback { min-height: 30px; font-size: 22px; font-weight: 900; color: #2eae4f; text-align: center; }
+
+  /* Памятка от персонажа (реплика) */
+  .tip { display: flex; gap: 12px; align-items: flex-start; }
+  .tip .avatar { flex: 0 0 48px; height: 48px; border-radius: 50%; background: #0b5ea8; display: grid; place-items: center;
+    font-size: 26px; border: 3px solid #ffd23f; }
+  .tip .bubble { position: relative; background: #fff4cf; border: 2px solid #f0c63c; border-radius: 14px; padding: 12px 14px;
+    font-size: clamp(16px, 4.2vw, 19px); font-weight: 600; line-height: 1.35; flex: 1; }
+  .tip .bubble::before { content: ""; position: absolute; left: -9px; top: 16px; width: 14px; height: 14px; background: #fff4cf;
+    border-left: 2px solid #f0c63c; border-bottom: 2px solid #f0c63c; transform: rotate(45deg); }
+
+  /* Финал */
+  .win { text-align: center; }
+  .win h2 { margin: 0; font-size: clamp(30px, 9vw, 44px); color: #0b5ea8; }
+  .win .total { font-size: clamp(20px, 6vw, 28px); font-weight: 800; margin: 6px 0; }
+  .win p { margin: 4px 0 12px; font-size: clamp(16px, 4.4vw, 20px); font-weight: 600; }
+
+  @media (min-height: 700px) { #scene { min-height: 260px; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="hud">
+    <div id="score">Ұпай: 0</div>
+    <div id="progress"><div class="seg"></div><div class="seg"></div><div class="seg"></div></div>
+  </div>
+  <div id="scene"><canvas id="cv"></canvas></div>
+  <div id="panel"></div>
+</div>
+
+<script>
+/* ============================================================
+   НАСТРОЙКИ И ДАННЫЕ (удобно менять здесь)
+   ============================================================ */
+
+// Путь к файлу логотипа. Пустая строка = заглушка (круг с «ҚТ»).
+// Чтобы заменить логотип, поменяйте одну строку, например: const LOGO_SRC = "logo.png";
+const LOGO_SRC = "";
+
+const POINTS_PER_ANSWER = 10;
+
+// Вопросы и памятки. correct — индекс верного ответа в массиве options.
+// При показе варианты перемешиваются автоматически.
+const QUESTIONS = [
+  {
+    q: "Жоғары көтерілер алдында не тексересің?",
+    options: [
+      "Белбеу мен карабин бекітілгенін тексеремін",
+      "Ештеңе, жүре берем",
+      "Телефонды тексеремін"
+    ],
+    correct: 0,
+    tip: "Әр биікке шықпас бұрын страховочный белбеу мен карабин тексеріледі."
+  },
+  {
+    q: "Тіреуді (опораны) қалай тексересің?",
+    options: [
+      "Опораны қолмен сілкіп, берік екенін тексеремін",
+      "Көзбен қарап қоямын",
+      "Тексермеймін"
+    ],
+    correct: 0,
+    tip: "Опора берік болмаса, көтерілуге болмайды."
+  },
+  {
+    q: "Көтерілмес бұрын кімге хабарлайсың?",
+    options: [
+      "Серіктесіме рация арқылы хабарлаймын",
+      "Ешкімге хабарламаймын",
+      "Жалғыз көтерілемін"
+    ],
+    correct: 0,
+    tip: "Төменде серіктес болуы тиіс, байланыс орнатылмай көтерілуге болмайды."
+  }
+];
+
+/* Тексты интерфейса */
+const T = {
+  score: "Ұпай",
+  step: "Қадам",
+  right: "Дұрыс!",
+  gotIt: "Түсіндім",
+  win: "Жеңіс!",
+  final: "Қауіпсіз жұмыс — әр адамның міндеті",
+  again: "Қайта ойнау",
+  total: "Қорытынды ұпай"
+};
+
+/* ============================================================
+   СОСТОЯНИЕ ИГРЫ
+   ============================================================ */
+let step = 0;        // номер текущего вопроса (0..2)
+let score = 0;       // очки
+let busy = false;    // блокировка кнопок во время анимаций
+let climbPos = 0;    // текущая высота персонажа (0..3, дробное)
+let climbing = false;
+let logoAlpha = 0;   // прозрачность логотипа над персонажем
+let finished = false;
+
+const $ = (id) => document.getElementById(id);
+const panel = $("panel");
+
+/* ============================================================
+   CANVAS: сцена (небо, столб, земля, персонаж, логотип)
+   ============================================================ */
+const cv = $("cv");
+const ctx = cv.getContext("2d");
+let W = 0, H = 0, S = 1;
+
+function resize() {
+  const r = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  W = r.width; H = r.height;
+  cv.width = Math.round(W * dpr);
+  cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  S = Math.max(0.45, Math.min(W / 380, H / 330, 1.5)); // масштаб персонажа
+}
+window.addEventListener("resize", resize);
+
+// Логотип: если задан LOGO_SRC — грузим картинку, иначе рисуем заглушку
+let logoImg = null;
+if (LOGO_SRC) {
+  logoImg = new Image();
+  logoImg.src = LOGO_SRC;
+}
+
+// Геометрия сцены
+const groundY = () => H * 0.88;
+const poleTopY = () => H * 0.08;
+// Позиция ног персонажа для заданной высоты p (0..3)
+function feetYAt(p) {
+  const bottom = groundY() - 4;
+  const top = poleTopY() + 88 * S;
+  return bottom - (p / 3) * (bottom - top);
+}
+
+const clouds = [{x:.15,y:.15,s:1},{x:.7,y:.28,s:.8},{x:.45,y:.08,s:.6}];
+const confetti = [];
+
+function drawCloud(x, y, s) {
+  ctx.fillStyle = "rgba(255,255,255,.9)";
+  ctx.beginPath();
+  ctx.arc(x, y, 14*s, 0, 7); ctx.arc(x+16*s, y-6*s, 17*s, 0, 7); ctx.arc(x+34*s, y, 13*s, 0, 7);
+  ctx.fill();
+}
+
+function drawScene(t) {
+  // Небо
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#5bb8f0"); g.addColorStop(1, "#d7f0ff");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // Солнце
+  ctx.fillStyle = "#ffe27a"; ctx.beginPath(); ctx.arc(W*0.86, H*0.16, 24*S, 0, 7); ctx.fill();
+  // Облака (медленно плывут)
+  clouds.forEach(c => {
+    const x = ((c.x * W + t * 0.008 * c.s) % (W + 120)) - 60;
+    drawCloud(x, c.y * H, c.s * S);
+  });
+  // Земля
+  const gy = groundY();
+  ctx.fillStyle = "#4caf50"; ctx.fillRect(0, gy, W, H - gy);
+  ctx.fillStyle = "#3b8f3f"; ctx.fillRect(0, gy, W, 6);
+
+  // Столб
+  const px = W / 2, pw = 14 * S, top = poleTopY();
+  // провода
+  ctx.strokeStyle = "#2a2a2a"; ctx.lineWidth = 1.5;
+  [0, 1, 2].forEach(i => {
+    const yy = top + 8 * S + i * 0; // три провода от траверсы
+    const xo = (i - 1) * 26 * S;
+    ctx.beginPath();
+    ctx.moveTo(0, yy + 30 + i * 6);
+    ctx.quadraticCurveTo(px + xo, yy + 52 + i * 6, W, yy + 30 + i * 6);
+    ctx.stroke();
+  });
+  ctx.fillStyle = "#8a5a2b"; ctx.fillRect(px - pw / 2, top, pw, gy - top);
+  ctx.fillStyle = "rgba(0,0,0,.15)"; ctx.fillRect(px + pw / 2 - 3 * S, top, 3 * S, gy - top);
+  // траверса и изоляторы
+  ctx.fillStyle = "#6b4420"; ctx.fillRect(px - 50 * S, top + 6 * S, 100 * S, 7 * S);
+  ctx.fillStyle = "#cfe8f5";
+  [-42, 0, 42].forEach(dx => ctx.fillRect(px + dx * S - 3 * S, top - 2 * S, 6 * S, 9 * S));
+  // отметки уровней
+  for (let i = 1; i <= 3; i++) {
+    const y = feetYAt(i);
+    ctx.fillStyle = climbPos >= i - 0.01 ? "#ffd23f" : "rgba(255,255,255,.7)";
+    ctx.fillRect(px + pw / 2, y, 11 * S, 4 * S);
+  }
+}
+
+// Человечек в униформе Қазақтелеком (простые фигуры)
+function drawMan(cx, fy, t) {
+  const s = S;
+  const onPole = climbPos > 0.02 || climbing;
+  const w = climbing ? Math.sin(t * 0.016) : 0;     // «карабканье»
+  // ноги
+  ctx.fillStyle = "#0a3f73";
+  ctx.fillRect(cx - 9 * s, fy - 20 * s + w * 4 * s, 7 * s, 20 * s);
+  ctx.fillRect(cx + 2 * s, fy - 20 * s - w * 4 * s, 7 * s, 20 * s);
+  ctx.fillStyle = "#222";
+  ctx.fillRect(cx - 10 * s, fy - 4 * s + w * 4 * s, 9 * s, 4 * s);
+  ctx.fillRect(cx + 1 * s, fy - 4 * s - w * 4 * s, 9 * s, 4 * s);
+  // торс (синяя униформа)
+  ctx.fillStyle = "#0b5ea8";
+  roundRect(cx - 13 * s, fy - 54 * s, 26 * s, 36 * s, 6 * s); ctx.fill();
+  // светоотражающие полосы
+  ctx.fillStyle = "#ffd23f";
+  ctx.fillRect(cx - 13 * s, fy - 38 * s, 26 * s, 3 * s);
+  // страховочный белбеу
+  ctx.fillStyle = "#ff8c1a";
+  ctx.fillRect(cx - 13 * s, fy - 27 * s, 26 * s, 4 * s);
+  ctx.fillRect(cx - 9 * s, fy - 54 * s, 3 * s, 30 * s);
+  ctx.fillRect(cx + 6 * s, fy - 54 * s, 3 * s, 30 * s);
+  // карабин
+  ctx.strokeStyle = "#ddd"; ctx.lineWidth = 2 * s;
+  ctx.strokeRect(cx - 3 * s, fy - 31 * s, 6 * s, 8 * s);
+  // руки
+  ctx.strokeStyle = "#0b5ea8"; ctx.lineWidth = 6 * s; ctx.lineCap = "round";
+  ctx.beginPath();
+  if (onPole) {
+    ctx.moveTo(cx - 12 * s, fy - 50 * s); ctx.lineTo(cx - 8 * s, fy - 70 * s + w * 5 * s);
+    ctx.moveTo(cx + 12 * s, fy - 50 * s); ctx.lineTo(cx + 8 * s, fy - 70 * s - w * 5 * s);
+  } else {
+    ctx.moveTo(cx - 12 * s, fy - 50 * s); ctx.lineTo(cx - 17 * s, fy - 30 * s);
+    ctx.moveTo(cx + 12 * s, fy - 50 * s); ctx.lineTo(cx + 17 * s, fy - 30 * s);
+  }
+  ctx.stroke();
+  // перчатки
+  ctx.fillStyle = "#ff8c1a";
+  if (onPole) {
+    ctx.beginPath(); ctx.arc(cx - 8 * s, fy - 70 * s + w * 5 * s, 4 * s, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + 8 * s, fy - 70 * s - w * 5 * s, 4 * s, 0, 7); ctx.fill();
+  }
+  // голова
+  ctx.fillStyle = "#f2c9a0";
+  ctx.beginPath(); ctx.arc(cx, fy - 64 * s, 9 * s, 0, 7); ctx.fill();
+  // каска
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.arc(cx, fy - 66 * s, 10 * s, Math.PI, 0); ctx.fill();
+  ctx.fillRect(cx - 12 * s, fy - 67 * s, 24 * s, 3 * s);
+  ctx.fillStyle = "#0b5ea8"; ctx.fillRect(cx - 2 * s, fy - 76 * s, 4 * s, 9 * s);
+  // лицо
+  ctx.fillStyle = "#222";
+  ctx.fillRect(cx - 4 * s, fy - 64 * s, 2 * s, 2 * s);
+  ctx.fillRect(cx + 2 * s, fy - 64 * s, 2 * s, 2 * s);
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+// Логотип над персонажем (заглушка — круг с «ҚТ»)
+function drawLogo(cx, y) {
+  if (logoAlpha <= 0.01) return;
+  const r = 20 * S;
+  ctx.save();
+  ctx.globalAlpha = logoAlpha;
+  const cy = y - r - 4 * S - (1 - logoAlpha) * 10;
+  if (logoImg && logoImg.complete && logoImg.naturalWidth) {
+    ctx.drawImage(logoImg, cx - r, cy - r, r * 2, r * 2);
+  } else {
+    ctx.fillStyle = "#0b5ea8";
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+    ctx.lineWidth = 3 * S; ctx.strokeStyle = "#fff"; ctx.stroke();
+    ctx.fillStyle = "#fff";
+    ctx.font = "800 " + Math.round(17 * S) + "px Arial, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("ҚТ", cx, cy + 1);
+  }
+  ctx.restore();
+}
+
+function drawConfetti() {
+  confetti.forEach(c => {
+    c.x += c.vx; c.y += c.vy; c.vy += 0.06;
+    ctx.fillStyle = c.col; ctx.fillRect(c.x, c.y, 6, 6);
+  });
+  for (let i = confetti.length - 1; i >= 0; i--) if (confetti[i].y > H) confetti.splice(i, 1);
+}
+
+function frame(t) {
+  drawScene(t);
+  const fy = feetYAt(climbPos);
+  drawMan(W / 2, fy, t);
+  drawLogo(W / 2, fy - 80 * S);
+  drawConfetti();
+  requestAnimationFrame(frame);
+}
+
+/* ============================================================
+   АНИМАЦИИ
+   ============================================================ */
+
+// Подъём на один уровень — плавное смещение (easeInOut)
+function climbTo(target, ms) {
+  return new Promise(res => {
+    const from = climbPos, t0 = performance.now();
+    climbing = true;
+    (function tick(now) {
+      const k = Math.min(1, (now - t0) / ms);
+      const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      climbPos = from + (target - from) * e;
+      if (k < 1) requestAnimationFrame(tick); else { climbing = false; res(); }
+    })(t0);
+  });
+}
+
+// Плавное изменение прозрачности логотипа
+function fadeLogo(to, ms) {
+  return new Promise(res => {
+    const from = logoAlpha, t0 = performance.now();
+    (function tick(now) {
+      const k = Math.min(1, (now - t0) / ms);
+      logoAlpha = from + (to - from) * k;
+      if (k < 1) requestAnimationFrame(tick); else res();
+    })(t0);
+  });
+}
+
+// Тряска экрана: быстрое смещение по X на 8 пикселей, 6 раз за 0.5 с
+function shakeScreen() {
+  const frames = [];
+  for (let i = 0; i < 6; i++) { frames.push({ transform: "translateX(8px)" }, { transform: "translateX(-8px)" }); }
+  frames.push({ transform: "translateX(0)" });
+  return $("app").animate(frames, { duration: 500, easing: "linear" }).finished;
+}
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+function launchConfetti() {
+  const cols = ["#ffd23f", "#0b5ea8", "#ff8c1a", "#2eae4f", "#fff"];
+  for (let i = 0; i < 90; i++) {
+    confetti.push({ x: W / 2, y: H * 0.3, vx: (Math.random() - 0.5) * 7, vy: -Math.random() * 5 - 1,
+      col: cols[i % cols.length] });
+  }
+}
+
+/* ============================================================
+   ИНТЕРФЕЙС: вопрос, ответы, памятка, финал
+   ============================================================ */
+function updateHud() {
+  $("score").textContent = T.score + ": " + score;
+  document.querySelectorAll(".seg").forEach((el, i) => el.classList.toggle("done", i < step));
+}
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+// Показ текущего вопроса с тремя кнопками
+function showQuestion() {
+  const item = QUESTIONS[step];
+  panel.innerHTML = "";
+  const lab = document.createElement("div"); lab.className = "step-label";
+  lab.textContent = T.step + " " + (step + 1) + " / " + QUESTIONS.length;
+  const q = document.createElement("h2"); q.className = "question"; q.textContent = item.q;
+  const fb = document.createElement("div"); fb.className = "feedback"; fb.id = "fb";
+  const box = document.createElement("div"); box.className = "answers";
+  const order = shuffle(item.options.map((text, i) => ({ text, i })));
+  order.forEach(o => {
+    const b = document.createElement("button");
+    b.className = "ans"; b.textContent = o.text;
+    b.addEventListener("click", () => onAnswer(o.i === item.correct, b, box));
+    box.appendChild(b);
+  });
+  panel.append(lab, q, box, fb);
+  busy = false;
+}
+
+// Обработка ответа
+async function onAnswer(isRight, btn, box) {
+  if (busy) return;
+  busy = true;
+  box.querySelectorAll("button").forEach(b => b.disabled = true);
+
+  if (isRight) {
+    // ПРАВИЛЬНЫЙ ОТВЕТ: «Дұрыс!», +10 очков, логотип, подъём
+    btn.classList.add("ok");
+    $("fb").textContent = T.right + " +" + POINTS_PER_ANSWER;
+    score += POINTS_PER_ANSWER;
+    $("score").textContent = T.score + ": " + score;
+    fadeLogo(1, 300);
+    await sleep(500);
+    await climbTo(step + 1, 1000);
+    await sleep(200);
+    step++;
+    updateHud();
+    await fadeLogo(0, 400);
+    if (step >= QUESTIONS.length) showWin(); else showQuestion();
+  } else {
+    // НЕПРАВИЛЬНЫЙ ОТВЕТ: тряска 0.5 с, памятка, повтор вопроса без очков
+    btn.classList.add("bad");
+    await shakeScreen();
+    showTip(QUESTIONS[step].tip);
+  }
+}
+
+// Реплика персонажа с памяткой и кнопкой «Түсіндім»
+function showTip(text) {
+  panel.innerHTML = "";
+  const tip = document.createElement("div"); tip.className = "tip";
+  tip.innerHTML = '<div class="avatar">👷</div><div class="bubble"></div>';
+  tip.querySelector(".bubble").textContent = text;
+  const ok = document.createElement("button"); ok.className = "btn-main"; ok.textContent = T.gotIt;
+  ok.addEventListener("click", showQuestion);
+  panel.append(tip, ok);
+}
+
+// Финал
+function showWin() {
+  finished = true;
+  launchConfetti();
+  panel.innerHTML = "";
+  const w = document.createElement("div"); w.className = "win";
+  w.innerHTML = "<h2></h2><div class='total'></div><p></p>";
+  w.querySelector("h2").textContent = T.win;
+  w.querySelector(".total").textContent = T.total + ": " + score;
+  w.querySelector("p").textContent = T.final;
+  const again = document.createElement("button"); again.className = "btn-main"; again.textContent = T.again;
+  again.addEventListener("click", resetGame);
+  panel.append(w, again);
+}
+
+// Сброс игры
+function resetGame() {
+  step = 0; score = 0; climbPos = 0; logoAlpha = 0; finished = false; busy = false;
+  confetti.length = 0;
+  updateHud();
+  showQuestion();
+}
+
+/* ============================================================
+   ЗАПУСК
+   ============================================================ */
+resize();
+updateHud();
+showQuestion();
+requestAnimationFrame(frame);
+// Пересчёт размеров после первой раскладки (на случай изменения высоты панели)
+new ResizeObserver(resize).observe($("scene"));
+</script>
+</body>
+</html>
